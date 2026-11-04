@@ -14,5 +14,6 @@ The package is organised as follows:
     gui/           CustomTkinter GUI (`zcm setup`)
 """
 from __future__ import annotations
+from installer.common import APP_VERSION
 
-__version__ = "2.0.0"
+__version__ = APP_VERSION

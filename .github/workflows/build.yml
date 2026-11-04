@@ -79,6 +79,7 @@ jobs:
   # mirrors entirely.
   # ==========================================================================
   build-linux:
+    needs: build-windows
     name: Build Linux
     runs-on: ubuntu-latest
 

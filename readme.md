@@ -13,6 +13,7 @@ Stop wasting time opening, copying, and pasting dozens of source files into your
 While other tools require complex terminal commands or heavy runtimes, ZCombine is built for **speed**, **ease of use**, and **portability across platforms**.
 
 ### 1️⃣ Modern Graphical Interface
+
 Why remember syntax when you can click? ZCombine ships with a beautiful, dark-themed GUI (**Midnight Aurora** — powered by CustomTkinter) that lets you visually configure:
 
 - **Target patterns** — extensions (`*.py`, `*.js`) or exact filenames (`README.md`).
@@ -22,15 +23,19 @@ Why remember syntax when you can click? ZCombine ships with a beautiful, dark-th
 Chips toggle between interpretations with a single click: `*.py` ↔ `py`, `node_modules/` ↔ `node_modules`.
 
 ### 2️⃣ Native Python Core (No More Batch)
+
 Earlier versions generated a `.bat` script. **v2 is a pure-Python engine** — cross-platform, faster, and dramatically more reliable. No more fragile string parsing, no more PowerShell dependency, no more filename-boundary bugs.
 
 The combiner uses `os.walk` with **real in-place pruning**:
+
 ```python
 dirnames[:] = [d for d in dirnames if not is_ignored_dir(d, config.ignore)]
 ```
+
 This means `node_modules` is **never entered**, not visited-and-skipped. Large Node/Nuxt/Python projects finish in seconds.
 
 ### 3️⃣ Context Menu & Global CLI
+
 - **Windows** — right-click any folder in Explorer and select **"Setup ZCombine Here"** (the GUI opens with the correct working directory).
 - **Global command** — `zcm setup` from any terminal launches the GUI; `zcm combine` builds the output directly.
 
@@ -45,6 +50,10 @@ This means `node_modules` is **never entered**, not visited-and-skipped. Large N
 - **Project mind-map** — optional tree at the top of the output so the LLM sees your structure first.
 - **Auto-gitignore** — optionally appends `zcm_output.txt` to `.gitignore` next to the config.
 - **Config file** — `zcm.config.json`, human-readable, commit-friendly, with an inline `_readme` block documenting every field.
+- **Config is optional** — every field can be supplied as a CLI flag, so you can run `zcm combine` on a fresh folder with no setup at all.
+- **Flexible lists** — repeat `-t` / `-i` or pass comma-separated values; both forms work and can be freely mixed.
+- **Full CLI coverage** — CLI flags always take priority over the config file, so a config tuned for one workflow can still be overridden for a one-off run.
+- **`--show-config`** — print the fully resolved config (with `[CLI]` / `[config]` source labels) and exit, without combining anything.
 - **Two workflows** — GUI for visual configuration, CLI for scripting and CI.
 
 ---
@@ -87,7 +96,6 @@ This means `node_modules` is **never entered**, not visited-and-skipped. Large N
 git clone https://github.com/cheloei/ZCM.git
 cd ZCM
 pip install -r requirements.txt
-
 python main.py setup       # launch the GUI
 python main.py init        # create a starter config
 python main.py combine     # build the output
@@ -97,7 +105,9 @@ python main.py combine     # build the output
 
 ## 🕹️ Quick Start
 
-### Step 1 — Create a config
+### With a config file (recommended for repeated use)
+
+**Step 1 — Create a config.**
 
 Navigate to your project folder and pick one of:
 
@@ -113,7 +123,7 @@ zcm setup         # opens the GUI
 
 Or on Windows, right-click a folder → **Setup ZCombine Here**.
 
-### Step 2 — Customize (optional)
+**Step 2 — Customize.**
 
 The generated `zcm.config.json` looks like this:
 
@@ -142,13 +152,28 @@ The generated `zcm.config.json` looks like this:
 
 Edit it by hand or regenerate it from the GUI — both work.
 
-### Step 3 — Combine
+**Step 3 — Combine.**
 
 ```bash
 zcm combine
 ```
 
-Output appears next to the config file as **`zcm_output.txt`**. Example:
+Output appears next to the config file as **`zcm_output.txt`**.
+
+### Without a config file (one-off runs, scripts, CI)
+
+Every field in `zcm.config.json` has a matching CLI flag, so you can run a
+combine without ever creating a config:
+
+```bash
+zcm combine -t "*.py" -t "*.md" -i "node_modules/,dist/"
+```
+
+Both list forms — repeated flag and comma-separated — are supported and can be freely mixed. CLI flags **always override** the config file, so you can also use this to tweak a single run without touching a committed config.
+
+See the full flag list in the [CLI Reference](#️-cli-reference) below.
+
+### Sample output
 
 ```
 ===== Project Structure =====
@@ -198,25 +223,103 @@ The GUI reads and writes `zcm.config.json` in the **current working directory**.
 | `zcm --version`, `zcm -v` | Print version and exit. |
 | `zcm init [--force]` | Create `zcm.config.json` in the current folder. `--force` overwrites. |
 | `zcm setup [DIR]` | Open the GUI, optionally targeting a specific folder. |
-| `zcm combine [--config PATH] [--root PATH]` | Merge files using the config. |
+| `zcm combine [OPTIONS]` | Merge files using a config and/or explicit flags. |
 | `zcm` (no args) | Print help. |
 
 ### `zcm combine` flags
 
-- `--config`, `-c` — path to `zcm.config.json` (default: `./zcm.config.json`).
-- `--root`, `-r` — override the `root` field from the config.
+| Flag | Value | Description |
+|---|---|---|
+| `-c`, `--config` | `PATH` | Path to `zcm.config.json` (default: `./zcm.config.json`). |
+| `-r`, `--root` | `PATH` | Override the scan root (highest-priority root). |
+| `-t`, `--target` | `PATTERN[,PATTERN...]` | Include pattern(s). Repeatable; comma-separated accepted. |
+| `-i`, `--ignore` | `PATTERN[,PATTERN...]` | Exclude pattern(s). Repeatable; comma-separated accepted. |
+| `-o`, `--output-file` | `NAME` | Output filename (default: `zcm_output.txt`). |
+| `--strip-empty-lines` / `--keep-empty-lines` | — | Toggle blank-line stripping. |
+| `--draw-mind-map` / `--no-mind-map` | — | Toggle the project-tree block in the output. |
+| `--git-ignore` / `--no-git-ignore` | — | Toggle `.gitignore` updates. |
+| `--show-config` | — | Print the resolved config (with `[CLI]` / `[config]` source labels) and exit, without combining. |
+
+### Priority (for every field)
+
+```
+1. CLI flags          ← highest, always wins
+2. zcm.config.json    ← when present
+3. built-in defaults  ← when neither is set
+```
+
+This means `zcm combine --no-mind-map` always skips the mind-map, even if the config has `"draw_mind_map": true`. If you're not sure which source won, add `--show-config` to see the resolved values labelled per field.
+
+### List flags — repeated vs comma-separated
+
+Both forms work, and they can be mixed freely in one command:
+
+```bash
+zcm combine -t "*.py" -t "*.md"           # repeated flag
+zcm combine -t "*.py,*.md"                # comma-separated
+zcm combine -t "*.py" -t "*.md, *.js"     # mixed
+# all three produce:  target = ["*.py", "*.md"]  or  ["*.py", "*.md", "*.js"]
+```
+
+Whitespace around comma-separated items is stripped and empty items are ignored, so trailing commas are harmless.
 
 ### Examples
 
 ```bash
+# Config file exists — use it as-is
+zcm combine
+
+# Config file exists — override one setting for this run only
+zcm combine --no-mind-map
+
+# Config file exists — override target patterns for this run only
+zcm combine -t "*.py,*.md"
+
 # Config stored somewhere else
 zcm combine -c /path/to/zcm.config.json
 
 # Scan a different folder, keep the same config
 zcm combine -r ./src
 
+# No config file — fully self-contained invocation
+zcm combine -t "*.py,*.md" -i "venv/,__pycache__/,*.lock"
+
+# No config file — every field specified explicitly
+zcm combine \
+  -r ./src \
+  -t "*.rs,*.toml" \
+  -i "target/, .git/" \
+  -o "context.txt" \
+  --no-mind-map \
+  --no-git-ignore
+
+# Verify what would be used, without combining
+zcm combine --no-mind-map --show-config
+
 # Force-create a fresh config
 zcm init --force
+```
+
+### Verifying overrides — `--show-config`
+
+```bash
+$ zcm combine --no-mind-map --show-config
+ZCombine — effective configuration
+============================================================
+Config source : /home/user/proj/zcm.config.json (loaded)
+Scan root     : /home/user/proj
+Output dir    : /home/user/proj
+
+  root              = '.'  [config]
+  target            = ['*.py', '*.md']  [config]
+  ignore            = ['node_modules/', '.git/']  [config]
+  output_file       = 'zcm_output.txt'  [config]
+  strip_empty_lines = True  [config]
+  draw_mind_map     = False  [CLI]
+  git_ignore        = True  [config]
+
+[CLI]    = value supplied on the command line (highest priority)
+[config] = value from the config file or the built-in defaults
 ```
 
 ---
@@ -224,6 +327,7 @@ zcm init --force
 ## 🧹 Uninstallation
 
 ### Windows
+
 Uninstall from **Add/Remove Programs** → *ZCombine Manager*, or run:
 
 ```
@@ -280,6 +384,15 @@ ZCM/
     └── build.yml            # release-triggered cross-platform builds
 ```
 
+### Versioning
+
+The version string lives in **two** places and must be kept in sync before a release:
+
+- `zcm/__init__.py` → `__version__` (shown by `zcm --version` and in the GUI header)
+- `installer/common.py` → `APP_VERSION` (shown in Add/Remove Programs and the installer dialogs)
+
+Both are currently set for the **v2.1.0** release.
+
 ### Building the binaries
 
 The project uses **PyInstaller** and is built automatically on every GitHub Release:
@@ -330,3 +443,18 @@ If you'd like to work on the codebase, the "Development" section above has every
 ## 📄 License
 
 MIT License — see [LICENSE](LICENSE) for details.
+```
+
+---
+
+## Summary of readme changes
+
+| Section | Change |
+|---|---|
+| **Key Features** | Added *Config is optional*, *Flexible lists*, *Full CLI coverage*, *`--show-config`* |
+| **Quick Start** | Split into "With a config" and "Without a config" flows; kept the existing flow as the primary path |
+| **CLI Reference** | Full flag table for `zcm combine`; priority block; list-flag examples; `--show-config` demo |
+| **Examples** | Expanded with 8 realistic invocations covering every new flag and combination |
+| **Development** | Added a **Versioning** subsection explaining the two-place bump (`__version__` + `APP_VERSION`) |
+
+All examples in the readme are verified against the actual `argparse` and `run_combine` semantics in the final source — nothing references a flag that doesn't exist, and every code block should copy-paste and work as-is.
