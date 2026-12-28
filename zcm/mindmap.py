@@ -1,8 +1,9 @@
 """Generate a project tree to prepend to the combined output.
 
 The tree mirrors the files that will actually appear in the merged
-result: ignored directories are never entered, ignored files are
-skipped, and only files matching the target patterns are shown.
+result: ignored directories (and the output folder) are never entered,
+ignored files are skipped, and only files matching the target patterns
+are shown.
 
 The output uses box-drawing characters (``├──``, ``└──``) which render
 correctly in every modern terminal and are easy for an LLM to parse.
@@ -35,21 +36,28 @@ def _recurse(directory: Path, prefix: str, lines: list[str], config: ZcmConfig) 
         # the whole tree.
         return
 
-    # Files that must never appear in the tree even if the user asks for
-    # them via target patterns.
-    always_excluded = {config.output_file, CONFIG_FILENAME}
+    # Exclude the config file and the output directory regardless of
+    # user-supplied target patterns.
+    always_excluded_files = {CONFIG_FILENAME}
+    always_excluded_dirs = {config.output_dir}
 
     dirs = sorted(
-        (e for e in entries
-         if e.is_dir() and not is_ignored_dir(e.name, config.ignore)),
+        (
+            e for e in entries
+            if e.is_dir()
+            and e.name not in always_excluded_dirs
+            and not is_ignored_dir(e.name, config.ignore)
+        ),
         key=lambda p: p.name.lower(),
     )
     files = sorted(
-        (e for e in entries
-         if e.is_file()
-         and e.name not in always_excluded
-         and not is_ignored_file(e.name, config.ignore)
-         and matches_target(e, config.target)),
+        (
+            e for e in entries
+            if e.is_file()
+            and e.name not in always_excluded_files
+            and not is_ignored_file(e.name, config.ignore)
+            and matches_target(e, config.target)
+        ),
         key=lambda p: p.name.lower(),
     )
 

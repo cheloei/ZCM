@@ -13,9 +13,11 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Default filenames.
+# Default filenames and directory names.
 CONFIG_FILENAME = "zcm.config.json"
-DEFAULT_OUTPUT  = "zcm_output.txt"
+DEFAULT_OUTPUT_DIR = "zcm_output"
+DEFAULT_FILES_PER_PART = 25
+PARTS_MANIFEST_FILENAME = "parts.txt"
 
 # ---------------------------------------------------------------------------
 # Default patterns
@@ -70,13 +72,24 @@ class ZcmConfig:
     The ``root`` field is resolved relative to the config file's folder,
     so a config committed to a repository is portable across machines.
     """
+
     root: str = "."
     target: list[str] = field(default_factory=lambda: list(DEFAULT_TARGET))
     ignore: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE))
-    output_file: str = DEFAULT_OUTPUT
+    output_dir: str = DEFAULT_OUTPUT_DIR
+    split_output: bool = True
+    files_per_part: int = DEFAULT_FILES_PER_PART
     strip_empty_lines: bool = True
     draw_mind_map: bool = True
     git_ignore: bool = True
+
+    def __post_init__(self) -> None:
+        """Normalize and validate field values after initialization."""
+        # Strip trailing slashes so path joins and directory exclusions
+        # always compare against a clean folder name.
+        self.output_dir = self.output_dir.strip().rstrip("/\\") or DEFAULT_OUTPUT_DIR
+        if not isinstance(self.files_per_part, int) or self.files_per_part < 1:
+            raise ValueError("files_per_part must be an integer >= 1.")
 
     # ----- load / save --------------------------------------------------
 
@@ -86,7 +99,7 @@ class ZcmConfig:
 
         Unknown keys are ignored, and the ``_readme`` documentation
         block is dropped before building the dataclass. This makes the
-        loader tolerant of forward-compatible config files.
+        loader tolerant of forward-compatible and legacy config files.
         """
         if not path.exists():
             raise FileNotFoundError(f"Config file not found: {path}")
@@ -117,12 +130,14 @@ class ZcmConfig:
             "                    \"name/\"     a directory (never entered)",
             "                    \"name.ext\"  that exact filename only",
             "",
-            "output_file       Name of the merged output (created next to this file).",
+            "output_dir        Name of the output folder (created next to this file).",
+            "split_output      Split combined output into sequential part files + parts.txt.",
+            "files_per_part    Maximum number of source files per part (default: 25).",
             "strip_empty_lines Remove blank / whitespace-only lines.",
-            "draw_mind_map     Prepend a project tree of matched files.",
-            "git_ignore        Append output_file to .gitignore next to this file.",
+            "draw_mind_map     Prepend a project tree of matched files (in part 1).",
+            "git_ignore        Append output_dir/ to .gitignore next to this file.",
             "",
-            "Note: this file and the output are ALWAYS excluded from the merge,",
+            "Note: this file and the output folder are ALWAYS excluded from the merge,",
             "      regardless of the patterns above.",
         ]
         body = {
@@ -130,7 +145,9 @@ class ZcmConfig:
             "root": self.root,
             "target": self.target,
             "ignore": self.ignore,
-            "output_file": self.output_file,
+            "output_dir": self.output_dir,
+            "split_output": self.split_output,
+            "files_per_part": self.files_per_part,
             "strip_empty_lines": self.strip_empty_lines,
             "draw_mind_map": self.draw_mind_map,
             "git_ignore": self.git_ignore,

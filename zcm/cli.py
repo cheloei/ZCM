@@ -15,26 +15,20 @@ from pathlib import Path
 
 from zcm import __version__
 
-# ---------------------------------------------------------------------------
-# Help text
-#
-# Kept as module-level constants so the argparse setup below stays
-# readable, and so translators / contributors can find all user-facing
-# prose in one place.
-# ---------------------------------------------------------------------------
 ROOT_DESCRIPTION = """\
-ZCombine — merge your project files into a single text file for AI.
+ZCombine — merge your project files into AI-ready text outputs.
 
 Scans a project folder, collects the files you care about, skips the ones
-you don't (node_modules, .git, build outputs, ...), and writes one clean
-output ready to paste into an LLM. Configuration lives in zcm.config.json,
-but every field can also be supplied as a command-line parameter. Command-
-line flags always take priority over the config file.
+you don't (node_modules, .git, build outputs, ...), and writes clean output
+files inside a dedicated output folder ready to paste into an LLM.
+Configuration lives in zcm.config.json, but every field can also be supplied
+as a command-line parameter. Command-line flags always take priority over
+the config file.
 
 Typical workflow:
   zcm init                     create a starter config
   zcm setup                    (or) open the graphical config editor
-  zcm combine                  build zcm_output.txt
+  zcm combine                  build the zcm_output/ folder
 """
 
 ROOT_EPILOG = """\
@@ -44,6 +38,10 @@ examples:
   zcm combine                  Merge files using ./zcm.config.json.
   zcm combine -c /tmp/c.json   Use a config stored elsewhere.
   zcm combine -r ./src         Scan a different folder.
+  zcm combine --files-per-part 10
+                               Split into parts of 10 files each.
+  zcm combine --no-split-output
+                               Write a single combined.txt inside zcm_output/.
   zcm --version                Print version and exit.
 
 config file:
@@ -53,9 +51,9 @@ config file:
   command line instead. See `zcm combine --help`.
 
 output:
-  zcm_output.txt is written NEXT TO the config file (or in the cwd
-  when no config file is present). The config file and the output
-  file are always excluded from the merge.
+  The output folder (default: zcm_output/) is written NEXT TO the config
+  file (or in the cwd when no config file is present). The config file
+  and the output folder are always excluded from the merge.
 """
 
 INIT_DESCRIPTION = """\
@@ -76,12 +74,9 @@ SETUP_DESCRIPTION = """\
 Open the graphical configuration window.
 
 The GUI lets you add/remove target patterns, ignore rules, and toggle
-options such as strip_empty_lines and draw_mind_map. On save, it writes
-zcm.config.json into the folder given as DIR (or the current directory).
-
-If no DIR is given and the current directory is your home folder, the
-GUI opens a folder picker first — useful when launched from a desktop
-menu or file manager.
+options such as split_output, files_per_part, strip_empty_lines, and
+draw_mind_map. On save, it writes zcm.config.json into the folder given
+as DIR (or the current directory).
 """
 
 SETUP_EPILOG = """\
@@ -100,24 +95,9 @@ command-line parameters when no config file is present.
 
 Reads the config (if it exists), applies any command-line overrides on
 top, walks `root` (pruning ignored directories in place so they are
-never entered), and writes a single UTF-8 output file.
-
-Because every config field has a matching command-line flag, the config
-file is entirely optional: `zcm combine -t "*.py" -t "*.md"` is a
-complete, self-contained invocation.
-
-List flags (-t / -i) can be given either by repeating the flag or by
-separating values with commas (or both):
-
-    -t "*.py" -t "*.md"          repeated flag
-    -t "*.py,*.md"               comma-separated
-    -t "*.py" -t "*.md, *.js"    mixed
-
-priority:
-  CLI flags ALWAYS override the config file. For example, if the config
-  has "draw_mind_map": true but you pass --no-mind-map, the mind-map is
-  skipped. Use --show-config to print the resolved config and confirm
-  which values came from where.
+never entered), and writes UTF-8 output files into the output folder.
+When splitting is enabled (default), files are batched into sequential
+part_01.txt, part_02.txt, ... files alongside a parts.txt manifest.
 """
 
 COMBINE_EPILOG = """\
@@ -125,64 +105,16 @@ examples:
   zcm combine                       Use ./zcm.config.json (or defaults).
   zcm combine -c ./cfg/z.json       Use a config stored elsewhere.
   zcm combine -r ./src              Override the scan root.
-  zcm combine -t "*.py"             Merge every Python file in the cwd.
-  zcm combine -t "*.py,*.md"        Same, with a comma-separated list.
-  zcm combine -t "*.py" -t "*.md" -i "tests/" -i "*.lock"
-                                    Merge without any config file.
-  zcm combine --no-mind-map         Skip the mind-map even if the config
-                                    has "draw_mind_map": true.
+  zcm combine -o my_dump            Write output into ./my_dump/.
+  zcm combine --files-per-part 15   Batch 15 files per part.
+  zcm combine --no-split-output     Write a single combined.txt inside output_dir/.
   zcm combine --no-mind-map --show-config
                                     Print resolved config without merging.
-
-list values (-t / -i):
-  Both forms are accepted and can be freely mixed:
-      -t "*.py" -t "*.md"           repeated flag
-      -t "*.py,*.md"                comma-separated
-      -t "*.py" -t "*.md, *.js"     mixed
-  Whitespace around comma-separated items is stripped, and empty items
-  are ignored, so trailing commas are harmless.
-
-priority:
-  1. CLI flags (highest)
-  2. config file fields
-  3. built-in defaults (lowest)
-  CLI flags ALWAYS override the config file; missing flags fall back to
-  the config file, then to the built-in defaults.
-
-verifying overrides:
-  `--show-config` prints the resolved config after applying all CLI
-  overrides and exits without combining. Each field is tagged [CLI] or
-  [config] so you can see at a glance which source won.
-
-resolution order for the scan root:
-  1. --root flag (highest priority)
-  2. the "root" field inside the config file
-  3. the folder that contains the config file (or the cwd)
-
-output policy:
-  The output file is written next to the config file when one exists,
-  otherwise in the current working directory.
 """
 
-# ---------------------------------------------------------------------------
-# List-argument expansion
-# ---------------------------------------------------------------------------
+
 def _expand_list_arg(values: list[str] | None) -> list[str] | None:
-    """Flatten comma-separated list-flag values into a single list.
-
-    Both the repeated-flag form and the comma-separated form are
-    supported, and they can be freely mixed:
-
-        -t "*.py" -t "*.md"         -> ["*.py", "*.md"]
-        -t "*.py,*.md"              -> ["*.py", "*.md"]
-        -t "*.py" -t "*.md, *.js"   -> ["*.py", "*.md", "*.js"]
-
-    Each item is stripped of surrounding whitespace and empty items are
-    dropped, so ``-t "*.py,"`` behaves the same as ``-t "*.py"``.
-
-    Returns ``None`` when the flag was not supplied at all, preserving
-    the "not overridden" signal for the caller.
-    """
+    """Flatten comma-separated list-flag values into a single list."""
     if values is None:
         return None
     expanded: list[str] = []
@@ -193,9 +125,7 @@ def _expand_list_arg(values: list[str] | None) -> list[str] | None:
                 expanded.append(item)
     return expanded
 
-# ---------------------------------------------------------------------------
-# Parser
-# ---------------------------------------------------------------------------
+
 def build_parser() -> ArgumentParser:
     """Build and return the top-level argparse parser."""
     parser = ArgumentParser(
@@ -210,7 +140,6 @@ def build_parser() -> ArgumentParser:
         version=f"ZCombine v{__version__}",
     )
 
-    # Subcommands; each gets its own help text block.
     sub = parser.add_subparsers(
         dest="command",
         metavar="<command>",
@@ -246,13 +175,6 @@ def build_parser() -> ArgumentParser:
     )
 
     # ----- combine ------------------------------------------------------
-    #
-    # Every field of ZcmConfig can be overridden from the command line.
-    # The defaults on the override flags are None so that "not passed"
-    # is distinguishable from "passed with a falsy value". When an
-    # override is None, the config file (or built-in default) wins.
-    #
-    # Priority: CLI flag > config file > built-in default.
     combine_p = sub.add_parser(
         "combine",
         help="Merge project files using a zcm.config.json file.",
@@ -261,7 +183,6 @@ def build_parser() -> ArgumentParser:
         formatter_class=RawDescriptionHelpFormatter,
     )
 
-    # --- File / path selection -----------------------------------------
     combine_p.add_argument(
         "--config", "-c",
         type=Path, default=None,
@@ -274,8 +195,6 @@ def build_parser() -> ArgumentParser:
         metavar="PATH",
         help="override the scan root from the config file",
     )
-
-    # --- Pattern lists (repeatable, comma-separated accepted) ----------
     combine_p.add_argument(
         "--target", "-t",
         action="append", default=None,
@@ -288,23 +207,32 @@ def build_parser() -> ArgumentParser:
         metavar="PATTERN[,PATTERN...]",
         help="exclude pattern(s), e.g. 'node_modules/' or 'dist/,*.lock' (repeatable)",
     )
-
-    # --- Output file ---------------------------------------------------
     combine_p.add_argument(
-        "--output-file", "-o",
+        "--output-dir", "-o",
         default=None,
         metavar="NAME",
-        help="name of the merged output file (default: zcm_output.txt)",
+        help="name of the output folder (default: zcm_output)",
+    )
+    combine_p.add_argument(
+        "--files-per-part", "-n",
+        type=int, default=None,
+        metavar="N",
+        help="maximum number of source files per part when splitting (default: 25)",
     )
 
-    # --- Boolean toggles -----------------------------------------------
-    #
-    # Note: argparse.BooleanOptionalAction is Python 3.9+. This project
-    # still supports Python 3.8, so we use paired --flag / --no-flag
-    # arguments inside a mutually-exclusive group instead. Each pair
-    # shares a single ``dest`` and defaults to None ("not specified");
-    # argparse keeps the first-added action's default, so the pair
-    # consistently reports None when neither flag is passed.
+    # Paired boolean flags (Python 3.8 compatible; no BooleanOptionalAction).
+    split_group = combine_p.add_mutually_exclusive_group()
+    split_group.add_argument(
+        "--split-output", dest="split_output",
+        action="store_true", default=None,
+        help="split output into sequential part files + parts.txt",
+    )
+    split_group.add_argument(
+        "--no-split-output", dest="split_output",
+        action="store_false",
+        help="write a single combined.txt inside the output folder",
+    )
+
     strip_group = combine_p.add_mutually_exclusive_group()
     strip_group.add_argument(
         "--strip-empty-lines", dest="strip_empty_lines",
@@ -321,7 +249,7 @@ def build_parser() -> ArgumentParser:
     mindmap_group.add_argument(
         "--draw-mind-map", dest="draw_mind_map",
         action="store_true", default=None,
-        help="prepend a project tree to the merged output",
+        help="prepend a project tree to the first output file",
     )
     mindmap_group.add_argument(
         "--no-mind-map", dest="draw_mind_map",
@@ -333,7 +261,7 @@ def build_parser() -> ArgumentParser:
     gitignore_group.add_argument(
         "--git-ignore", dest="git_ignore",
         action="store_true", default=None,
-        help="append output_file to .gitignore",
+        help="append output_dir/ to .gitignore",
     )
     gitignore_group.add_argument(
         "--no-git-ignore", dest="git_ignore",
@@ -341,24 +269,16 @@ def build_parser() -> ArgumentParser:
         help="leave .gitignore untouched",
     )
 
-    # --- Diagnostics ---------------------------------------------------
     combine_p.add_argument(
         "--show-config",
         action="store_true",
         help="print the resolved config (after overrides) and exit",
     )
-
     return parser
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
-def main(argv: list[str] | None = None) -> int:
-    """Parse arguments and dispatch to the right handler.
 
-    ``argv`` is injected so tests can call ``main([...])`` without
-    touching ``sys.argv``.
-    """
+def main(argv: list[str] | None = None) -> int:
+    """Parse arguments and dispatch to the right handler."""
     argv = sys.argv[1:] if argv is None else argv
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -368,7 +288,6 @@ def main(argv: list[str] | None = None) -> int:
         return run_init(force=args.force)
 
     if args.command == "setup":
-        # Resolve optional target directory before touching the GUI.
         target_dir: Path | None = None
         if args.directory:
             target_dir = Path(args.directory).expanduser()
@@ -387,13 +306,14 @@ def main(argv: list[str] | None = None) -> int:
             root_override=args.root,
             target_override=_expand_list_arg(args.target),
             ignore_override=_expand_list_arg(args.ignore),
-            output_file_override=args.output_file,
+            output_dir_override=args.output_dir,
+            split_output_override=args.split_output,
+            files_per_part_override=args.files_per_part,
             strip_empty_lines_override=args.strip_empty_lines,
             draw_mind_map_override=args.draw_mind_map,
             git_ignore_override=args.git_ignore,
             show_config=args.show_config,
         )
 
-    # No subcommand → print help.
     parser.print_help()
     return 0

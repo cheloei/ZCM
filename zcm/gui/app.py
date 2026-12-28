@@ -1,7 +1,6 @@
 """Main application window — "Midnight Aurora" theme, grid layout.
 
 Layout overview (all grid-based, no scrollbars needed at normal sizes):
-
     +-----------------------------------------------------------+
     |  Header: title, subtitle, GitHub link, version badge      |  row 0
     +-----------------------------------------------------------+
@@ -23,12 +22,12 @@ config never crashes the GUI.
 """
 from __future__ import annotations
 
-from pathlib import Path
 import os
 import sys
 import traceback
 import webbrowser
 from datetime import datetime
+from pathlib import Path
 from tkinter import messagebox
 
 import customtkinter as ctk
@@ -36,12 +35,26 @@ import customtkinter as ctk
 from zcm import __version__
 from zcm._resources import get_resource_path
 from zcm.config import (
-    CONFIG_FILENAME, DEFAULT_IGNORE, DEFAULT_OUTPUT, DEFAULT_TARGET, ZcmConfig,
+    CONFIG_FILENAME,
+    DEFAULT_FILES_PER_PART,
+    DEFAULT_IGNORE,
+    DEFAULT_OUTPUT_DIR,
+    DEFAULT_TARGET,
+    ZcmConfig,
 )
 from zcm.gitignore import ensure_gitignore_entry
 from zcm.gui.theme import (
-    ACCENT_2, ACCENT_COLOR, ACCENT_HOVER, BG_COLOR, CARD_BORDER,
-    CARD_COLOR, INPUT_BG, STATUS_BG, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    ACCENT_2,
+    ACCENT_COLOR,
+    ACCENT_HOVER,
+    BG_COLOR,
+    CARD_BORDER,
+    CARD_COLOR,
+    INPUT_BG,
+    STATUS_BG,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
 )
 from zcm.gui.widgets import TagList
 
@@ -88,7 +101,6 @@ def _install_excepthook() -> None:
         log_dir = base / "ZCombineManager"
     else:
         log_dir = Path.home() / ".local" / "share" / "ZCombineManager"
-
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
         log_file = log_dir / "zcm-error.log"
@@ -179,7 +191,7 @@ class ZcmConfigWindow(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title(f"ZCombine  ·  v{__version__}")
-        self.minsize(1000, 640)
+        self.minsize(1000, 680)
         self.configure(fg_color=BG_COLOR)
         self._enter_maximized()
         self._bind_shortcuts()
@@ -203,12 +215,12 @@ class ZcmConfigWindow(ctk.CTk):
     def _enter_maximized(self) -> None:
         """Start maximized, falling back gracefully on non-Windows."""
         try:
-            self.state("zoomed")            # Windows
+            self.state("zoomed")                     # Windows
         except Exception:
             try:
-                self.attributes("-zoomed", True)   # Linux (some WMs)
+                self.attributes("-zoomed", True)     # Linux (some WMs)
             except Exception:
-                self.geometry("1200x800")           # last resort
+                self.geometry("1200x800")            # last resort
 
     def _bind_shortcuts(self) -> None:
         self.bind("<F11>", self._toggle_fullscreen)
@@ -333,16 +345,22 @@ class ZcmConfigWindow(ctk.CTk):
             text_color=TEXT_PRIMARY,
         ).grid(row=0, column=0, columnspan=3, sticky="w", padx=20, pady=(14, 8))
 
-        # Boolean state for the three checkboxes — seed from the loaded
-        # config if present, otherwise from the built-in defaults.
-        self.strip_var     = ctk.BooleanVar(value=(cfg.strip_empty_lines if cfg else True))
-        self.mindmap_var   = ctk.BooleanVar(value=(cfg.draw_mind_map     if cfg else True))
-        self.gitignore_var = ctk.BooleanVar(value=(cfg.git_ignore        if cfg else True))
+        # Seed option states from the loaded config if present, otherwise
+        # from the built-in defaults.
+        self.strip_var = ctk.BooleanVar(value=(cfg.strip_empty_lines if cfg else True))
+        self.mindmap_var = ctk.BooleanVar(value=(cfg.draw_mind_map if cfg else True))
+        self.gitignore_var = ctk.BooleanVar(value=(cfg.git_ignore if cfg else True))
+        self.split_var = ctk.BooleanVar(value=(cfg.split_output if cfg else True))
+        self.files_per_part_var = ctk.StringVar(
+            value=str(cfg.files_per_part if cfg else DEFAULT_FILES_PER_PART)
+        )
 
+        # Row 1: General boolean options.
+        output_dir_label = cfg.output_dir if cfg else DEFAULT_OUTPUT_DIR
         checkboxes = [
             ("Strip empty lines", self.strip_var),
             ("Draw project mind-map", self.mindmap_var),
-            (f"Add {DEFAULT_OUTPUT} to .gitignore", self.gitignore_var),
+            (f"Add {output_dir_label}/ to .gitignore", self.gitignore_var),
         ]
         for col, (text, var) in enumerate(checkboxes):
             ctk.CTkCheckBox(
@@ -355,7 +373,46 @@ class ZcmConfigWindow(ctk.CTk):
                 hover_color=ACCENT_HOVER,
                 border_color=CARD_BORDER,
                 checkmark_color=TEXT_PRIMARY,
-            ).grid(row=1, column=col, sticky="w", padx=22, pady=(0, 16))
+            ).grid(row=1, column=col, sticky="w", padx=22, pady=(0, 12))
+
+        # Row 2: Output splitting toggle + files-per-part numeric input.
+        ctk.CTkCheckBox(
+            opts,
+            text="Split output into parts",
+            variable=self.split_var,
+            command=self._sync_split_entry_state,
+            font=("Segoe UI", 13),
+            text_color=TEXT_SECONDARY,
+            fg_color=ACCENT_COLOR,
+            hover_color=ACCENT_HOVER,
+            border_color=CARD_BORDER,
+            checkmark_color=TEXT_PRIMARY,
+        ).grid(row=2, column=0, sticky="w", padx=22, pady=(0, 16))
+
+        split_size_frame = ctk.CTkFrame(opts, fg_color="transparent")
+        split_size_frame.grid(row=2, column=1, columnspan=2, sticky="w", padx=22, pady=(0, 16))
+
+        ctk.CTkLabel(
+            split_size_frame,
+            text="Files per part:",
+            font=("Segoe UI", 13),
+            text_color=TEXT_SECONDARY,
+        ).pack(side="left", padx=(0, 10))
+
+        self.files_per_part_entry = ctk.CTkEntry(
+            split_size_frame,
+            textvariable=self.files_per_part_var,
+            width=80,
+            height=32,
+            corner_radius=8,
+            font=("Segoe UI", 13),
+            fg_color=INPUT_BG,
+            border_color=CARD_BORDER,
+            border_width=1,
+            text_color=TEXT_PRIMARY,
+        )
+        self.files_per_part_entry.pack(side="left")
+        self._sync_split_entry_state()
 
         # --- Buttons (spans both columns) ---
         btns = ctk.CTkFrame(body, fg_color="transparent")
@@ -388,6 +445,11 @@ class ZcmConfigWindow(ctk.CTk):
             command=self.destroy,
         ).grid(row=0, column=3, sticky="e")
 
+    def _sync_split_entry_state(self) -> None:
+        """Enable or disable the files-per-part entry based on ``split_var``."""
+        state = "normal" if self.split_var.get() else "disabled"
+        self.files_per_part_entry.configure(state=state)
+
     # ----- status bar ---------------------------------------------------
 
     def _build_status_bar(self) -> None:
@@ -395,7 +457,6 @@ class ZcmConfigWindow(ctk.CTk):
             initial = f"Loaded existing {CONFIG_FILENAME}"
         else:
             initial = f"New config — using defaults  ·  {Path.cwd()}"
-
         self.status_var = ctk.StringVar(value=initial)
 
         bar = ctk.CTkFrame(self, fg_color=STATUS_BG, corner_radius=0, height=34)
@@ -422,15 +483,27 @@ class ZcmConfigWindow(ctk.CTk):
         """Write ``zcm.config.json`` into the current folder and exit.
 
         Fields that are not editable in the GUI (``root`` and
-        ``output_file``) are preserved from the loaded config if one
+        ``output_dir``) are preserved from the loaded config if one
         existed, so opening and re-saving the config does not silently
         reset them to defaults.
         """
         targets = self.target_tags.get_tags()
         ignores = self.ignore_tags.get_tags()
-
         if not targets:
             messagebox.showerror("Error", "At least one target pattern is required.")
+            return
+
+        # Validate files_per_part as a positive integer.
+        raw_part_size = self.files_per_part_var.get().strip()
+        try:
+            files_per_part = int(raw_part_size)
+            if files_per_part < 1:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror(
+                "Error",
+                "Files per part must be a positive integer (e.g. 25).",
+            )
             return
 
         cfg = self._initial_config
@@ -438,7 +511,9 @@ class ZcmConfigWindow(ctk.CTk):
             root=(cfg.root if cfg else "."),
             target=targets,
             ignore=ignores,
-            output_file=(cfg.output_file if cfg else DEFAULT_OUTPUT),
+            output_dir=(cfg.output_dir if cfg else DEFAULT_OUTPUT_DIR),
+            split_output=self.split_var.get(),
+            files_per_part=files_per_part,
             strip_empty_lines=self.strip_var.get(),
             draw_mind_map=self.mindmap_var.get(),
             git_ignore=self.gitignore_var.get(),
@@ -454,7 +529,7 @@ class ZcmConfigWindow(ctk.CTk):
 
         if config.git_ignore:
             try:
-                ensure_gitignore_entry(Path.cwd(), config.output_file)
+                ensure_gitignore_entry(Path.cwd(), f"{config.output_dir}/")
             except Exception:
                 # A failed .gitignore update is not fatal — the config
                 # was written successfully, which is what matters.
@@ -464,7 +539,7 @@ class ZcmConfigWindow(ctk.CTk):
         messagebox.showinfo(
             "Success",
             f"{CONFIG_FILENAME} created in:\n{out.parent}\n\n"
-            f"Run  zcm combine  here to build the output.",
+            f"Run  zcm combine  here to build the output folder.",
         )
         self.destroy()
 
